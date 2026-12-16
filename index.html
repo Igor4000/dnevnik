@@ -1997,6 +1997,20 @@ table.ev tbody tr:hover td, table.ov tbody tr:hover td { background: #F5F7FE; }
 .sidebar-footer .icon-btn.small svg, #btn-theme-top svg { transition: transform .4s var(--ease-out); }
 #btn-theme:hover svg, #btn-theme-top:hover svg { transform: rotate(35deg); }
 
+/* Odsutni na času */
+.j-lesson .tp { display: flex; flex-direction: column; gap: 2px; }
+.tp-abs { font-size: 12.5px; font-weight: 600; color: #B3402A; }
+.j-absbtn { width: auto; min-width: 32px; padding: 0 8px; gap: 4px; display: inline-flex; align-items: center; justify-content: center; }
+.j-absbtn b { font: 700 12px var(--mono); }
+.j-absbtn.has { color: #B3402A; border-color: #F0C9BF; background: #FDF1EE; }
+.j-abslist { display: flex; flex-direction: column; gap: 6px; max-height: 52vh; overflow: auto; padding: 2px; }
+.j-absitem { display: flex; justify-content: space-between; align-items: center; gap: 12px; text-align: left; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--card-2); font: inherit; cursor: pointer; transition: background-color .18s, border-color .18s, transform .2s var(--ease-out); min-height: 44px; }
+.j-absitem:hover { border-color: var(--primary-border); transform: translateX(3px); }
+.j-absitem .nm { font-weight: 600; }
+.j-absitem .st { font: 600 12px var(--mono); color: #168A4A; letter-spacing: .02em; }
+.j-absitem.on { background: #FDF1EE; border-color: #E9B4A6; }
+.j-absitem.on .st { color: #B3402A; }
+
 </style>
 </head>
 <body>
@@ -3551,13 +3565,16 @@ function buildReportPages(classes) {
       lessonHead();
       lessons.forEach((l, i) => {
         const lines = wrap(l.topic || '—', CW - 420 - 14, 24, 400);
-        const h = Math.max(48, lines.length * 33 + 16);
+        const an = absentNames(cls, l);
+        const absLines = an.length ? wrap('Odsutni: ' + an.join(', '), CW - 420 - 14, 21, 600) : [];
+        const h = Math.max(48, lines.length * 33 + absLines.length * 29 + 16);
         if (!room(h)) { newPage(); lessonHead(); }
         if (i % 2) bar(h, '#F8F7F3');
         const d = isoToDate(l.date);
         text(fmtDate(l.date) + ' ' + J_DAYS_SHORT[d.getDay()], PDF_M + 14, 24, 400);
         text(l.period + '. čas', PDF_M + 300, 24, 700);
         lines.forEach((ln, k) => { const sv = y; y += 8 + k * 33; text(ln, PDF_M + 420, 24, 400); y = sv; });
+        absLines.forEach((ln, k) => { const sv = y; y += 8 + lines.length * 33 + k * 29; text(ln, PDF_M + 420, 21, 600, '#B3402A'); y = sv; });
         y += h;
       });
       y += 10;
@@ -3576,7 +3593,9 @@ function buildReportPages(classes) {
       const perKind = J_KINDS.map(k => { const a = avgOf(gl.filter(g => g.kind === k.id)); return a === null ? null : k.label + ' ' + fmtAvg(a); }).filter(Boolean).join('  ·  ');
       const labG = cls.exercises.slice().sort((a, b) => a.order - b.order).map(e => { const r = getRec(st, e.id) || {}; return r.g > 0 ? 'V' + e.order + ': ' + r.g : null; }).filter(Boolean).join('   ');
       const labLines = labG ? wrap('Ocene iz lab vežbi — ' + labG, CW, 22, 400) : [];
-      const headH = 52 + (perKind ? 34 : 0) + labLines.length * 30;
+      const absList = lessons.filter(l => (l.absent || []).includes(st.id));
+      const absLines = absList.length ? wrap('Izostanci: ' + absList.length + ' — ' + absList.map(l => fmtDate(l.date) + ' (' + l.period + '. čas)').join(', '), CW - 28, 21, 600) : [];
+      const headH = 52 + (perKind ? 34 : 0) + labLines.length * 30 + absLines.length * 29;
       if (!room(headH + (gl.length ? 46 : 40))) newPage();
       /* zaglavlje učenika */
       bar(headH - 6, '#F3F5FC');
@@ -3587,6 +3606,7 @@ function buildReportPages(classes) {
       y += 42;
       if (perKind) { text(perKind, PDF_M + 14, 21, 400, '#5B6377'); y += 34; }
       labLines.forEach(ln => { text(ln, PDF_M + 14, 22, 400, '#5B6377'); y += 30; });
+      absLines.forEach(ln => { text(ln, PDF_M + 14, 21, 600, '#B3402A'); y += 29; });
       y = top + headH;
       gl.forEach((g, i) => {
         const note = g.note ? wrap(g.note, CW - 640, 21, 400) : [];
@@ -5612,6 +5632,7 @@ function jKind(id) { return J_KINDS.find(k => k.id === id) || J_KINDS[1]; }
 function journalGrades(cls, student) {
   return journalOf(cls).grades.filter(g => g.studentId === student.id).sort((a, b) => a.date.localeCompare(b.date));
 }
+function absentNames(cls, l) { return (l.absent || []).map(id => cls.students.find(s => s.id === id)).filter(Boolean).map(s => s.name); }
 function journalLessonCount(cls) { return cls.journal && Array.isArray(cls.journal.lessons) ? cls.journal.lessons.length : 0; }
 function isoToDate(iso) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso));
@@ -5648,7 +5669,8 @@ function normalizeJournal(j, studentIds) {
     const key = l.date + '#' + p;
     if (seen.has(key)) return;
     seen.add(key);
-    out.lessons.push({ id: uniq(l.id, 'l'), date: l.date, period: p, topic: String(l.topic || '').slice(0, 200) });
+    const absent = Array.isArray(l.absent) ? l.absent.filter((id, i, a) => studentIds.has(id) && a.indexOf(id) === i) : [];
+    out.lessons.push({ id: uniq(l.id, 'l'), date: l.date, period: p, topic: String(l.topic || '').slice(0, 200), absent });
   });
   (Array.isArray(j.grades) ? j.grades : []).forEach(g => {
     if (!g || !isoOk(g.date) || !studentIds.has(g.studentId)) return;
@@ -5668,8 +5690,8 @@ function exportJournalXlsx(cls) {
   if (!J.lessons.length && !J.grades.length) { toast('Dnevnik je prazan — nema šta da se izveze.', 'warning'); return; }
   const title = 'Dnevnik nastavnika — razred ' + cls.name + ' · šk. ' + state.settings.schoolYear + '. god.';
   const lessons = J.lessons.slice().sort((a, b) => a.date.localeCompare(b.date) || a.period - b.period);
-  const rows1 = [[title], [], ['Datum', 'Dan', 'Čas', 'Tema časa']]
-    .concat(lessons.map(l => [fmtDate(l.date), J_DAYS[isoToDate(l.date).getDay()], l.period, l.topic]));
+  const rows1 = [[title], [], ['Datum', 'Dan', 'Čas', 'Tema časa', 'Odsutni']]
+    .concat(lessons.map(l => [fmtDate(l.date), J_DAYS[isoToDate(l.date).getDay()], l.period, l.topic, absentNames(cls, l).join(', ')]));
   const sts = displayStudents(cls);
   const rows2 = [[title], [], ['Br.', 'Ime i prezime'].concat(J_KINDS.map(k => k.label)).concat(['Sve ocene', 'Prosek'])];
   sts.forEach((s, i) => {
@@ -5684,7 +5706,7 @@ function exportJournalXlsx(cls) {
     if (s) rows3.push([fmtDate(g.date), s.name, jKind(g.kind).label, g.value, g.note || '']);
   });
   const blob = buildXlsx([
-    { name: 'Časovi', rows: rows1, headerRow: 3, widths: [12, 14, 7, 64] },
+    { name: 'Časovi', rows: rows1, headerRow: 3, widths: [12, 14, 7, 64, 40] },
     { name: 'Ocene po učeniku', rows: rows2, headerRow: 3, widths: [6, 30, 22, 14, 14, 14, 30, 9] },
     { name: 'Sve ocene', rows: rows3, headerRow: 3, widths: [12, 30, 24, 8, 40] }
   ]);
@@ -5822,7 +5844,11 @@ function viewDnevnik() {
         onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickPeriod(l.period); } }
       },
         el('span', { class: 'no' }, String(l.period)),
-        el('span', { class: 'tp' }, l.topic),
+        el('span', { class: 'tp' }, l.topic, absentNames(cls, l).length ? el('span', { class: 'tp-abs' }, 'Odsutni: ' + absentNames(cls, l).join(', ')) : null),
+        el('button', {
+          class: 'icon-btn small j-absbtn' + (absentNames(cls, l).length ? ' has' : ''), type: 'button', title: 'Ko je odsutan na ovom času', 'aria-label': 'Odsutni učenici',
+          onclick: e => { e.stopPropagation(); openAbsentModal(l); }
+        }, icon('users'), absentNames(cls, l).length ? el('b', {}, String(absentNames(cls, l).length)) : null),
         el('button', {
           class: 'icon-btn small danger', type: 'button', title: 'Obriši čas', 'aria-label': 'Obriši čas',
           onclick: e => { e.stopPropagation(); deleteLesson(l); }
@@ -5832,13 +5858,49 @@ function viewDnevnik() {
     newLessonId = null;
     if (dir) restartAnim(listBox, dir > 0 ? 'slide-r' : 'slide-l');
   }
+  function openAbsentModal(l) {
+    if (!Array.isArray(l.absent)) l.absent = [];
+    const sts = displayStudents(cls).slice().sort((a, b) => a.name.localeCompare(b.name, 'sr'));
+    const count = el('span', { class: 'badge badge-done' });
+    const list = el('div', { class: 'j-abslist' });
+    const paint = () => {
+      count.textContent = l.absent.length + ' / ' + sts.length;
+      $$('.j-absitem', list).forEach(b => {
+        const on = l.absent.includes(b.dataset.id);
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        b.querySelector('.st').textContent = on ? 'odsutan' : 'prisutan';
+      });
+    };
+    sts.forEach(st => list.append(el('button', {
+      class: 'j-absitem', type: 'button', dataset: { id: st.id },
+      onclick: () => {
+        l.absent = l.absent.includes(st.id) ? l.absent.filter(x => x !== st.id) : l.absent.concat(st.id);
+        saveState(); paint();
+      }
+    }, el('span', { class: 'nm' }, st.name), el('span', { class: 'st' }, 'prisutan'))));
+    openModal({
+      title: l.period + '. čas · ' + fmtDate(l.date) + ' — odsutni', titleIcon: 'users',
+      body: [
+        el('p', { class: 'mt-0 settings-note' }, 'Kliknite na učenika koji je odsutan. Izmene se čuvaju odmah.'),
+        el('div', { class: 'j-chead', style: 'margin-bottom:8px' }, el('span', { class: 'muted small' }, 'Odsutno'), count),
+        sts.length ? list : el('div', { class: 'j-empty' }, 'Razred nema učenika.')
+      ],
+      actions: [
+        { label: 'Svi prisutni', kind: 'ghost', onClick: () => { l.absent = []; saveState(); paint(); } },
+        { label: 'Gotovo', kind: 'primary', onClick: close => close(true) }
+      ],
+      onClose: () => { renderLessons(0); refreshForm(); }
+    });
+    paint();
+  }
   function submitLesson() {
     const topic = topicInput.value.replace(/\s+/g, ' ').trim();
     if (!topic) { restartAnim(topicInput, 'j-shake'); topicInput.focus(); return; }
     const ex = lessonAt(ui.jDate, period);
     if (ex) { ex.topic = topic; newLessonId = ex.id; }
     else {
-      const l = { id: uid('l'), date: ui.jDate, period, topic };
+      const l = { id: uid('l'), date: ui.jDate, period, topic, absent: [] };
       J.lessons.push(l);
       newLessonId = l.id;
     }
@@ -6918,7 +6980,7 @@ function viewBekap() {
   const pdfBtn = el('button', { class: 'btn btn-primary', type: 'button', onclick: () => exportPdfReport(pdfSel.value, pdfBtn) }, icon('download'), 'Preuzmi PDF');
   view.append(el('div', { class: 'card settings-section' },
     el('h3', {}, icon('download'), 'Izvoz u PDF'),
-    el('p', { class: 'settings-note' }, 'Pregledan izveštaj za štampu ili arhivu: za svaki razred spisak časova (datum, čas, tema) i ocene svakog učenika (datum, vrsta ocene, ocena, prosek). Ovo je izveštaj za čitanje — za vraćanje podataka koristite JSON bekap.'),
+    el('p', { class: 'settings-note' }, 'Pregledan izveštaj za štampu ili arhivu: za svaki razred spisak časova (datum, čas, tema, odsutni) i za svakog učenika ocene (datum, vrsta, ocena, prosek) i izostanci. Ovo je izveštaj za čitanje — za vraćanje podataka koristite JSON bekap.'),
     el('div', { class: 'settings-row' }, el('div', { class: 'field' }, el('label', { for: 'pdf-class' }, 'Razred'), pdfSel), pdfBtn)
   ));
 
@@ -7360,6 +7422,7 @@ async function deleteStudentFlow(cls, student) {
   if (!ok) return;
   cls.students = cls.students.filter(s => s !== student);
   if (cls.journal && Array.isArray(cls.journal.grades)) cls.journal.grades = cls.journal.grades.filter(g => g.studentId !== student.id);
+  if (cls.journal && Array.isArray(cls.journal.lessons)) cls.journal.lessons.forEach(l => { if (Array.isArray(l.absent)) l.absent = l.absent.filter(id => id !== student.id); });
   saveState();
   render();
   toast('Učenik ' + student.name + ' je obrisan.', 'success');
