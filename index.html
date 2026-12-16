@@ -3454,6 +3454,176 @@ async function importBackupFile(file) {
 }
 
 /* ============================================================
+   13c. PDF izveštaj — časovi i ocene po učenicima
+   (bez biblioteka: stranice se crtaju na platno i pakuju u pravi PDF)
+   ============================================================ */
+const PDF_W = 1240, PDF_H = 1754, PDF_M = 96; // A4 na 150 dpi
+const PDF_FONT = '"Segoe UI", "Helvetica Neue", Arial, sans-serif';
+const PDF_GRADE_COLOR = { 1: '#C53131', 2: '#D4612A', 3: '#B97F08', 4: '#4F9D2A', 5: '#168A4A' };
+
+function pdfFromJpegs(jpegs) {
+  const enc = new TextEncoder(), parts = [], offs = [];
+  let len = 0;
+  const push = b => { if (typeof b === 'string') b = enc.encode(b); parts.push(b); len += b.length; };
+  const obj = (id, fn) => { offs[id] = len; push(id + ' 0 obj\n'); fn(); push('\nendobj\n'); };
+  const n = jpegs.length;
+  push('%PDF-1.4\n');
+  obj(1, () => push('<< /Type /Catalog /Pages 2 0 R >>'));
+  obj(2, () => push('<< /Type /Pages /Count ' + n + ' /Kids [' + jpegs.map((_, i) => (3 + 3 * i) + ' 0 R').join(' ') + '] >>'));
+  jpegs.forEach((jpg, i) => {
+    const pg = 3 + 3 * i, ct = pg + 1, im = pg + 2;
+    obj(pg, () => push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Im0 ' + im + ' 0 R >> >> /Contents ' + ct + ' 0 R >>'));
+    const draw = 'q 595.28 0 0 841.89 0 0 cm /Im0 Do Q';
+    obj(ct, () => push('<< /Length ' + draw.length + ' >>\nstream\n' + draw + '\nendstream'));
+    obj(im, () => {
+      push('<< /Type /XObject /Subtype /Image /Width ' + PDF_W + ' /Height ' + PDF_H + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + jpg.length + ' >>\nstream\n');
+      push(jpg);
+      push('\nendstream');
+    });
+  });
+  const xref = len, total = 3 + 3 * n;
+  let x = 'xref\n0 ' + total + '\n0000000000 65535 f \n';
+  for (let id = 1; id < total; id++) x += String(offs[id]).padStart(10, '0') + ' 00000 n \n';
+  push(x + 'trailer\n<< /Size ' + total + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n');
+  return new Blob(parts, { type: 'application/pdf' });
+}
+
+function buildReportPages(classes) {
+  const jpegs = [];
+  let cv = null, cx = null, y = 0, pageNo = 0, runTitle = '';
+  const today = fmtDate(todayISO());
+  const font = (px, w) => { cx.font = (w || 400) + ' ' + px + 'px ' + PDF_FONT; };
+  const finishPage = () => {
+    if (!cv) return;
+    font(20); cx.fillStyle = '#8C92A2'; cx.textBaseline = 'alphabetic';
+    cx.textAlign = 'left'; cx.fillText('DNEVNIK · ' + runTitle + ' · izrađeno ' + today, PDF_M, PDF_H - 52);
+    cx.textAlign = 'right'; cx.fillText('Strana ' + pageNo, PDF_W - PDF_M, PDF_H - 52);
+    cx.textAlign = 'left';
+    jpegs.push(b64dec(cv.toDataURL('image/jpeg', 0.9).split(',')[1]));
+  };
+  const newPage = () => {
+    finishPage();
+    cv = document.createElement('canvas'); cv.width = PDF_W; cv.height = PDF_H;
+    cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, PDF_W, PDF_H);
+    pageNo++; y = PDF_M;
+  };
+  const room = h => PDF_H - PDF_M - 40 - y >= h;
+  const text = (str, x, size, w, color, align) => {
+    font(size, w); cx.fillStyle = color || '#17202F'; cx.textAlign = align || 'left'; cx.textBaseline = 'alphabetic';
+    cx.fillText(str, x, y + size * 0.82); cx.textAlign = 'left';
+  };
+  const wrap = (str, maxW, size, w) => {
+    font(size, w);
+    const out = []; let line = '';
+    String(str).split(/\s+/).filter(Boolean).forEach(word => {
+      const t = line ? line + ' ' + word : word;
+      if (cx.measureText(t).width <= maxW || !line) line = t; else { out.push(line); line = word; }
+    });
+    if (line) out.push(line);
+    return out.length ? out : [''];
+  };
+  const bar = (h, color) => { cx.fillStyle = color; cx.fillRect(PDF_M, y, PDF_W - 2 * PDF_M, h); };
+  const CW = PDF_W - 2 * PDF_M;
+
+  classes.forEach(cls => {
+    const jr = journalOf(cls);
+    const lessons = jr.lessons.slice().sort((a, b) => a.date.localeCompare(b.date) || a.period - b.period);
+    runTitle = 'razred ' + cls.name;
+    newPage();
+    text('Razred ' + cls.name, PDF_M, 52, 700);
+    y += 66;
+    const nGr = jr.grades.length;
+    text('Školska godina ' + state.settings.schoolYear + ' · ' + cls.students.length + ' ' + plural(cls.students.length, 'učenik', 'učenika') + ' · ' + lessons.length + ' ' + plural(lessons.length, 'čas', 'časa', 'časova') + ' · ' + nGr + ' ' + plural(nGr, 'ocena', 'ocene', 'ocena'), PDF_M, 25, 400, '#5B6377');
+    y += 44;
+    bar(3, '#2547D0'); y += 34;
+
+    /* --- Časovi --- */
+    text('Časovi', PDF_M, 34, 700);
+    y += 54;
+    const lessonHead = () => {
+      bar(42, '#EEF1FA');
+      text('Datum', PDF_M + 14, 22, 700, '#3A4468'); text('Čas', PDF_M + 300, 22, 700, '#3A4468'); text('Tema časa', PDF_M + 420, 22, 700, '#3A4468');
+      y += 42;
+    };
+    if (!lessons.length) { text('Nema upisanih časova.', PDF_M, 24, 400, '#8C92A2'); y += 44; }
+    else {
+      if (!room(120)) newPage();
+      lessonHead();
+      lessons.forEach((l, i) => {
+        const lines = wrap(l.topic || '—', CW - 420 - 14, 24, 400);
+        const h = Math.max(48, lines.length * 33 + 16);
+        if (!room(h)) { newPage(); lessonHead(); }
+        if (i % 2) bar(h, '#F8F7F3');
+        const d = isoToDate(l.date);
+        text(fmtDate(l.date) + ' ' + J_DAYS_SHORT[d.getDay()], PDF_M + 14, 24, 400);
+        text(l.period + '. čas', PDF_M + 300, 24, 700);
+        lines.forEach((ln, k) => { const sv = y; y += 8 + k * 33; text(ln, PDF_M + 420, 24, 400); y = sv; });
+        y += h;
+      });
+      y += 10;
+    }
+
+    /* --- Ocene po učenicima --- */
+    if (!room(160)) newPage();
+    y += 26;
+    text('Ocene učenika', PDF_M, 34, 700);
+    y += 56;
+    const students = cls.students.slice().sort((a, b) => a.name.localeCompare(b.name, 'sr'));
+    if (!students.length) { text('Razred nema upisanih učenika.', PDF_M, 24, 400, '#8C92A2'); y += 44; }
+    students.forEach(st => {
+      const gl = journalGrades(cls, st);
+      const avg = avgOf(gl);
+      const perKind = J_KINDS.map(k => { const a = avgOf(gl.filter(g => g.kind === k.id)); return a === null ? null : k.label + ' ' + fmtAvg(a); }).filter(Boolean).join('  ·  ');
+      const labG = cls.exercises.slice().sort((a, b) => a.order - b.order).map(e => { const r = getRec(st, e.id) || {}; return r.g > 0 ? 'V' + e.order + ': ' + r.g : null; }).filter(Boolean).join('   ');
+      const labLines = labG ? wrap('Ocene iz lab vežbi — ' + labG, CW, 22, 400) : [];
+      const headH = 52 + (perKind ? 34 : 0) + labLines.length * 30;
+      if (!room(headH + (gl.length ? 46 : 40))) newPage();
+      /* zaglavlje učenika */
+      bar(headH - 6, '#F3F5FC');
+      const top = y;
+      y += 8;
+      text(st.name, PDF_M + 14, 28, 700);
+      text(avg === null ? 'bez ocena' : 'Prosek ' + fmtAvg(avg) + ' (' + gl.length + ')', PDF_W - PDF_M - 14, 26, 700, avg === null ? '#8C92A2' : '#2547D0', 'right');
+      y += 42;
+      if (perKind) { text(perKind, PDF_M + 14, 21, 400, '#5B6377'); y += 34; }
+      labLines.forEach(ln => { text(ln, PDF_M + 14, 22, 400, '#5B6377'); y += 30; });
+      y = top + headH;
+      gl.forEach((g, i) => {
+        const note = g.note ? wrap(g.note, CW - 640, 21, 400) : [];
+        const h = Math.max(40, note.length * 28 + 12);
+        if (!room(h)) { newPage(); text(st.name + ' (nastavak)', PDF_M, 24, 700, '#5B6377'); y += 40; }
+        text(fmtDate(g.date), PDF_M + 28, 23, 400);
+        text(jKind(g.kind).label, PDF_M + 250, 23, 400);
+        text(String(g.value), PDF_M + 560, 28, 700, PDF_GRADE_COLOR[g.value] || '#17202F');
+        note.forEach((ln, k) => { const sv = y; y += 4 + k * 28; text(ln, PDF_M + 640, 21, 400, '#5B6377'); y = sv; });
+        cx.fillStyle = '#ECE9E1'; cx.fillRect(PDF_M + 14, y + h - 2, CW - 28, 1.5);
+        y += h;
+      });
+      y += 22;
+    });
+  });
+  finishPage();
+  return jpegs;
+}
+
+async function exportPdfReport(classIds, btn) {
+  const classes = classIds === 'all' ? state.classes.slice() : state.classes.filter(c => c.id === classIds);
+  if (!classes.length) { toast('Nema razreda za izvoz — prvo napravite razred.', 'info'); return; }
+  const label = btn ? btn.lastChild : null, old = label ? label.textContent : '';
+  if (btn) { btn.disabled = true; if (label) label.textContent = 'Pravim PDF…'; }
+  await new Promise(r => setTimeout(r, 40)); // da se prikaže stanje
+  try {
+    const blob = pdfFromJpegs(buildReportPages(classes));
+    downloadBlob(blob, 'dnevnik-izvestaj-' + (classes.length === 1 ? slug(classes[0].name) : 'svi-razredi') + '-' + todayISO() + '.pdf');
+    toast('PDF je preuzet (' + Math.max(1, Math.round(blob.size / 1024)) + ' KB).', 'success');
+  } catch (e) {
+    toast('PDF nije mogao da se napravi: ' + String((e && e.message) || e), 'error', 8000);
+  } finally {
+    if (btn) { btn.disabled = false; if (label) label.textContent = old; }
+  }
+}
+
+/* ============================================================
    13a. Deljenje: fajl sa ugrađenim (šifrovanim) razredima
    ============================================================ */
 /* Podaci se šifruju AES-GCM ključem izvedenim iz PIN-a (PBKDF2). PIN su samo
@@ -6740,6 +6910,16 @@ function viewBekap() {
     el('p', { class: 'settings-note', style: 'margin:10px 0 12px' },
       'Preporučujemo da bekap preuzimate redovno (npr. na kraju svake nedelje) i čuvate ga van ovog računara. Podaci se inače čuvaju samo u ovom pregledaču na ovom uređaju — opciono, iste podatke možete čuvati i na Google Drive (kartica ispod).'),
     el('button', { class: 'btn btn-primary', type: 'button', onclick: exportBackup }, icon('download'), 'Preuzmi bekap (JSON)')
+  ));
+
+  const pdfSel = el('select', { id: 'pdf-class', style: 'max-width:260px' },
+    el('option', { value: 'all' }, 'Svi razredi (' + state.classes.length + ')'),
+    state.classes.map(c => el('option', { value: c.id }, c.name + (c.archived ? ' (arhiviran)' : ''))));
+  const pdfBtn = el('button', { class: 'btn btn-primary', type: 'button', onclick: () => exportPdfReport(pdfSel.value, pdfBtn) }, icon('download'), 'Preuzmi PDF');
+  view.append(el('div', { class: 'card settings-section' },
+    el('h3', {}, icon('download'), 'Izvoz u PDF'),
+    el('p', { class: 'settings-note' }, 'Pregledan izveštaj za štampu ili arhivu: za svaki razred spisak časova (datum, čas, tema) i ocene svakog učenika (datum, vrsta ocene, ocena, prosek). Ovo je izveštaj za čitanje — za vraćanje podataka koristite JSON bekap.'),
+    el('div', { class: 'settings-row' }, el('div', { class: 'field' }, el('label', { for: 'pdf-class' }, 'Razred'), pdfSel), pdfBtn)
   ));
 
   view.append(el('div', { class: 'card settings-section' },
