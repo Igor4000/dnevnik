@@ -2011,6 +2011,18 @@ table.ev tbody tr:hover td, table.ov tbody tr:hover td { background: #F5F7FE; }
 .j-absitem.on { background: #FDF1EE; border-color: #E9B4A6; }
 .j-absitem.on .st { color: #B3402A; }
 
+/* Vežbe unutar vežbe */
+.it-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.it-row { display: flex; gap: 8px; align-items: center; }
+.it-row input { flex: 1; min-width: 0; }
+.it-sum { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.it-sum.none { font-size: 13px; color: var(--text-2); }
+.it-chip { display: inline-flex; align-items: center; gap: 8px; padding: 5px 11px; border-radius: 999px; background: var(--primary-soft); color: var(--primary); font-size: 13px; font-weight: 600; }
+.it-chip b { background: #fff; border-radius: 999px; padding: 1px 8px; font: 700 12px var(--mono); }
+.it-chip.none { background: #F3F1EC; color: var(--text-2); }
+select.item-sel { min-width: 170px; max-width: 280px; }
+th.item-col, td.item-col { min-width: 190px; }
+
 </style>
 </head>
 <body>
@@ -2495,7 +2507,9 @@ function classExById(cls, exId) { return cls.exercises.find(e => e.id === exId) 
 function sortedExercises(cls) {
   return cls.exercises.slice().sort((a, b) => (a.order - b.order) || String(a.createdAt).localeCompare(String(b.createdAt)));
 }
-function activeExercise(cls) { return cls.activeExerciseId ? classExById(cls, cls.activeExerciseId) : null; }
+function activeExercise() { return null; } // više nema „aktivne” vežbe: svaka vežba ima svoje podvežbe i svakom učeniku se bira koju je radio
+function exItems(ex) { return Array.isArray(ex.items) ? ex.items : []; }
+function itemName(ex, id) { const it = exItems(ex).find(i => i.id === id); return it ? it.name : ''; }
 function nextOrder(cls) { return cls.exercises.reduce((m, e) => Math.max(m, e.order || 0), 0) + 1; }
 function exLabel(ex) { return ex.order + '. vežba — ' + ex.name; }
 
@@ -2504,7 +2518,7 @@ function getRec(student, exId) {
 }
 function ensureRec(student, exId) {
   if (!student.records) student.records = {};
-  if (!student.records[exId]) student.records[exId] = { m: false, o: false, v: false, a: false, g: 0 };
+  if (!student.records[exId]) student.records[exId] = { m: false, o: false, v: false, a: false, g: 0, item: '' };
   return student.records[exId];
 }
 
@@ -3192,18 +3206,18 @@ function exportExerciseXlsx(cls, ex) {
     ['Razred: ' + cls.name + ' · ' + exLabel(ex) + ' · šk. ' + state.settings.schoolYear + '. god.'],
     ['Kompletno: ' + st.kompletan + ' · Delimično: ' + st.delimicno + ' · Odsutni: ' + st.odsutan + ' · Bez zapisa: ' + st.neocenjen + ' · Bez ocene: ' + st.bezOcene],
     [],
-    ['Br.', 'Ime i prezime', 'Odsutan', 'Merenje', 'Obrada', 'Vežbanka', 'Ocena', 'Status']
+    ['Br.', 'Ime i prezime', 'Radio vežbu', 'Odsutan', 'Merenje', 'Obrada', 'Vežbanka', 'Ocena', 'Status']
   ];
   const students = displayStudents(cls);
   students.forEach((s, i) => {
     const r = getRec(s, ex.id) || {};
-    rows.push([i + 1, s.name, r.a ? 'Da' : '', r.m ? 'Da' : 'Ne', r.o ? 'Da' : 'Ne', r.v ? 'Da' : 'Ne', (r.g || 0) > 0 ? r.g : '—', statusLabel(studentStatus(s, ex.id))]);
+    rows.push([i + 1, s.name, itemName(ex, r.item) || '—', r.a ? 'Da' : '', r.m ? 'Da' : 'Ne', r.o ? 'Da' : 'Ne', r.v ? 'Da' : 'Ne', (r.g || 0) > 0 ? r.g : '—', statusLabel(studentStatus(s, ex.id))]);
   });
   const blob = buildXlsx([{
     name: 'Evidencija',
     rows,
     headerRow: 4,
-    widths: [6, 30, 10, 11, 11, 11, 9, 13]
+    widths: [6, 30, 28, 10, 11, 11, 11, 9, 13]
   }]);
   downloadBlob(blob, slug(cls.name) + '_vezba-' + ex.order + '_' + slug(ex.name) + '.xlsx');
   toast('Evidencija vežbe je izvezena u .xlsx fajl.', 'success');
@@ -3346,12 +3360,22 @@ function normalizeImportedClasses(classes) {
     while (usedIds.has(id)) id = id + '-x';
     usedIds.add(id);
     const exSeen = new Set();
+    const itemIds = {};
     const exercises = (c.exercises || []).map(e => {
       let eid = String(e.id || uid('e'));
       while (exSeen.has(eid)) eid += '-x';
       exSeen.add(eid);
+      const iSeen = new Set();
+      const items = (Array.isArray(e.items) ? e.items : []).filter(i => i && String(i.name || '').trim()).map(i => {
+        let iid = String(i.id || uid('i'));
+        while (iSeen.has(iid)) iid += '-x';
+        iSeen.add(iid);
+        return { id: iid, name: String(i.name).replace(/\s+/g, ' ').trim().slice(0, 80) };
+      });
+      itemIds[eid] = iSeen;
       return {
       id: eid,
+      items,
       order: Number(e.order) || 1,
       name: String(e.name || 'Vežba'),
       createdAt: e.createdAt || todayISO(),
@@ -3375,7 +3399,8 @@ function normalizeImportedClasses(classes) {
             o: !!r.o,
             v: !!r.v,
             a: !!r.a,
-            g: (Number.isFinite(+r.g) && +r.g >= 1 && +r.g <= 5) ? Math.round(+r.g) : 0
+            g: (Number.isFinite(+r.g) && +r.g >= 1 && +r.g <= 5) ? Math.round(+r.g) : 0,
+            item: (itemIds[key] && itemIds[key].has(r.item)) ? r.item : ''
           };
         }
       }
@@ -3591,8 +3616,8 @@ function buildReportPages(classes) {
       const gl = journalGrades(cls, st);
       const avg = avgOf(gl);
       const perKind = J_KINDS.map(k => { const a = avgOf(gl.filter(g => g.kind === k.id)); return a === null ? null : k.label + ' ' + fmtAvg(a); }).filter(Boolean).join('  ·  ');
-      const labG = cls.exercises.slice().sort((a, b) => a.order - b.order).map(e => { const r = getRec(st, e.id) || {}; return r.g > 0 ? 'V' + e.order + ': ' + r.g : null; }).filter(Boolean).join('   ');
-      const labLines = labG ? wrap('Ocene iz lab vežbi — ' + labG, CW, 22, 400) : [];
+      const labG = cls.exercises.slice().sort((a, b) => a.order - b.order).map(e => { const r = getRec(st, e.id) || {}; const nm = itemName(e, r.item); if (!(r.g > 0) && !nm) return null; return 'V' + e.order + (nm ? ' (' + nm + ')' : '') + (r.g > 0 ? ': ' + r.g : ''); }).filter(Boolean).join('  ·  ');
+      const labLines = labG ? wrap('Lab vežbe — ' + labG, CW, 22, 400) : [];
       const absList = lessons.filter(l => (l.absent || []).includes(st.id));
       const absLines = absList.length ? wrap('Izostanci: ' + absList.length + ' — ' + absList.map(l => fmtDate(l.date) + ' (' + l.period + '. čas)').join(', '), CW - 28, 21, 600) : [];
       const headH = 52 + (perKind ? 34 : 0) + labLines.length * 30 + absLines.length * 29;
@@ -4355,7 +4380,7 @@ function renderSidebar() {
       el('button', {
         class: 'class-item' + (c.id === ui.classId ? ' selected' : ''),
         type: 'button',
-        title: aex ? 'Aktivna: ' + exLabel(aex) : 'Nema aktivne vežbe',
+        title: c.exercises.length + ' ' + plural(c.exercises.length, 'vežba', 'vežbe', 'vežbi'),
         onclick: () => {
           ui.classId = c.id;
           ui.exId = null;
@@ -6389,7 +6414,7 @@ function viewEvidencija(clsOverride) {
   /* --- Nema vežbi --- */
   if (!cls.exercises.length) {
     view.append(emptyState('flask', 'Razred još nema nijednu vežbu',
-      'Dodajte prvu vežbu u plan vežbi (npr. „Merenje gustine tela”), pa je postavite kao aktivnu da biste vodili evidenciju.',
+      'Dodajte prvu vežbu (npr. „1. vežba”), navedite vežbe koje u nju spadaju, pa svakom učeniku izaberite koju je radio.',
       ro ? [] : [el('button', { class: 'btn btn-primary', type: 'button', onclick: () => openExerciseModal(cls) }, icon('plus'), 'Dodaj prvu vežbu')]));
     appendStudentsSection(view, cls, null);
     return view;
@@ -6397,7 +6422,7 @@ function viewEvidencija(clsOverride) {
 
   /* --- Trenutno pregledana vežba --- */
   let ex = ui.exId ? classExById(cls, ui.exId) : null;
-  if (!ex) ex = aex || sortedExercises(cls)[sortedExercises(cls).length - 1];
+  if (!ex) { const all = sortedExercises(cls); ex = all.find(e => !e.completed) || all[all.length - 1]; }
   ui.exId = ex.id;
   const exRO = ro || ex.completed;
 
@@ -6437,6 +6462,7 @@ function viewEvidencija(clsOverride) {
   if (!exRO) {
     actionsRow.append(el('button', { class: 'btn btn-primary', type: 'button', onclick: () => openFinishModal(cls, ex) }, icon('check-circle'), 'Završi vežbu'));
   }
+  if (!ro) actionsRow.append(el('button', { class: 'btn btn-ghost', type: 'button', onclick: () => openExerciseModal(cls, ex) }, icon('pencil'), 'Uredi vežbe'));
   {
     actionsRow.append(el('div', { class: 'menu-wrap' },
       el('button', { class: 'btn btn-ghost', type: 'button', onclick: e => { e.stopPropagation(); const m = e.currentTarget.parentNode.querySelector('.menu'); if (m) m.hidden = !m.hidden; } },
@@ -6451,7 +6477,8 @@ function viewEvidencija(clsOverride) {
     el('div', { class: 'view-header' },
       el('div', { style: 'flex:1;min-width:260px' },
         el('h3', { style: 'font-size:15px;font-weight:600;margin-bottom:10px' }, ex.order + '. ' + ex.name),
-        buildStatsNode(cls, ex, true)
+        buildStatsNode(cls, ex, true),
+        itemSummary(cls, ex)
       ),
       actionsRow
     )
@@ -6460,6 +6487,45 @@ function viewEvidencija(clsOverride) {
 
   appendStudentsSection(view, cls, ex);
   return view;
+}
+
+/* Pregled po vežbama unutar jedne vežbe: koliko učenika je radilo koju */
+function itemSummary(cls, ex) {
+  const items = exItems(ex);
+  if (!items.length) {
+    return el('div', { class: 'it-sum none' }, cls.archived ? 'Ova vežba nema navedene vežbe.' : 'Ova vežba još nema navedene vežbe. Dodajte ih dugmetom „Uredi vežbe”, pa svakom učeniku izaberite koju je radio.');
+  }
+  const cnt = {}; let none = 0;
+  cls.students.forEach(s => {
+    const r = getRec(s, ex.id) || {};
+    if (r.item && items.some(i => i.id === r.item)) cnt[r.item] = (cnt[r.item] || 0) + 1; else none++;
+  });
+  return el('div', { class: 'it-sum' },
+    items.map(i => el('span', { class: 'it-chip' }, i.name, el('b', {}, String(cnt[i.id] || 0)))),
+    none ? el('span', { class: 'it-chip none' }, 'Bez izabrane vežbe', el('b', {}, String(none))) : null);
+}
+
+/* Uređivač spiska vežbi unutar vežbe (ID-jevi se čuvaju da dodela ostane) */
+function buildItemsEditor(items) {
+  const list = el('div', { class: 'it-list' });
+  const addRow = it => {
+    const inp = el('input', { type: 'text', maxlength: '80', placeholder: 'npr. Merenje gustine tela', value: it ? it.name : '' });
+    const row = el('div', { class: 'it-row', dataset: { id: it ? it.id : '' } }, inp,
+      el('button', { class: 'icon-btn small danger', type: 'button', title: 'Ukloni', 'aria-label': 'Ukloni vežbu sa spiska', onclick: () => row.remove() }, icon('trash')));
+    list.append(row);
+    return inp;
+  };
+  items.forEach(addRow);
+  if (!items.length) addRow(null);
+  const node = el('div', { class: 'field' },
+    el('label', {}, 'Vežbe koje spadaju u ovu vežbu'),
+    el('p', { class: 'settings-note', style: 'margin:0 0 8px' }, 'Npr. u „1. vežba” navedite sve zadatke koje učenici mogu da rade. Posle u evidenciji svakom učeniku birate koju je radio.'),
+    list,
+    el('button', { class: 'btn btn-ghost btn-small', type: 'button', onclick: () => addRow(null).focus() }, icon('plus'), 'Dodaj vežbu'));
+  return {
+    node,
+    read: () => Array.from(list.children).map(r => ({ id: r.dataset.id || uid('i'), name: r.querySelector('input').value.replace(/\s+/g, ' ').trim() })).filter(i => i.name)
+  };
 }
 
 /* Toolbar sa učenicima + tabela */
@@ -6558,6 +6624,7 @@ function buildTableWrap(cls, ex) {
     el('th', { class: 'col-num', scope: 'col' }, 'Br.'),
     el('th', { class: 'col-name', scope: 'col' }, 'Ime i prezime')
   ];
+  if (ex && exItems(ex).length) headCells.push(el('th', { class: 'item-col', scope: 'col' }, 'Radio vežbu'));
   for (const fd of EV_FIELDS) {
     headCells.push(el('th', { class: fd.cls, scope: 'col' },
       el('span', { class: 'th-in' }, fd.label,
@@ -6580,6 +6647,8 @@ function buildTableWrap(cls, ex) {
     const rec = ensureRec(st, ex.id);
     if (t.matches('input[type=checkbox][data-field]')) {
       rec[t.dataset.field] = t.checked;
+    } else if (t.matches('select.item-sel')) {
+      rec.item = t.value;
     } else if (t.matches('select.ocena')) {
       const g = parseInt(t.value, 10);
       rec.g = (g >= 1 && g <= 5) ? g : 0;
@@ -6652,7 +6721,7 @@ function refreshTableRows(wrap, cls, ex) {
     const msg = ui.search.trim()
       ? 'Nijedan učenik ne odgovara pretrazi „' + ui.search + '”.'
       : 'Svi učenici su kompletni za ovu vežbu.';
-    tbody.append(el('tr', {}, el('td', { colspan: '8', style: 'text-align:center;padding:28px;color:var(--text-2)' }, msg)));
+    tbody.append(el('tr', {}, el('td', { colspan: '9', style: 'text-align:center;padding:28px;color:var(--text-2)' }, msg)));
     return;
   }
 
@@ -6694,9 +6763,18 @@ function refreshTableRows(wrap, cls, ex) {
       gradeCell = gradeSel;
     } else gradeCell = el('span', { class: 'muted' }, '—');
 
+    let itemCell = null;
+    if (ex && exItems(ex).length) {
+      const isel = el('select', { class: 'item-sel', disabled: ro || undefined, 'aria-label': 'Vežba koju je radio: ' + s.name },
+        el('option', { value: '' }, '— izaberi —'),
+        exItems(ex).map(i => el('option', { value: i.id }, i.name)));
+      isel.value = exItems(ex).some(i => i.id === r.item) ? r.item : '';
+      itemCell = el('td', { class: 'item-col' }, isel);
+    }
     frag.append(el('tr', { 'data-id': s.id, class: r.a ? 'is-absent' : null },
       el('td', { class: 'col-num' }, String(num)),
       nameTd,
+      itemCell,
       cells,
       el('td', { class: 'grade-col' }, gradeCell),
       el('td', { class: 'status-col' }, el('span', { class: 'pill ' + statusPillClass(status) }, statusLabel(status)))
@@ -6721,6 +6799,8 @@ function updateRowAndStats(wrap, cls, ex, student, tr) {
   }
   const statsHost = wrap.parentNode && wrap.parentNode.querySelector('.stats-row');
   if (statsHost) statsHost.replaceWith(buildStatsNode(cls, ex, true));
+  const sumHost = wrap.parentNode && wrap.parentNode.querySelector('.it-sum');
+  if (sumHost) sumHost.replaceWith(itemSummary(cls, ex));
 }
 
 /* ============================================================
@@ -6841,7 +6921,7 @@ function viewPlan() {
       el('h2', { class: 'page-title' }, cls.name),
       el('div', { class: 'page-meta' },
         cls.exercises.length + ' ' + plural(cls.exercises.length, 'vežba', 'vežbe', 'vežbi') +
-        (aex ? ' · aktivna: ' + exLabel(aex) : ' · nema aktivne vežbe'))
+        '')
     ),
     ro
       ? el('span', { class: 'badge badge-arch' }, icon('eye'), 'Samo za čitanje')
@@ -6864,8 +6944,6 @@ function viewPlan() {
     if (!ro) {
       if (e.completed) {
         actions.append(el('button', { class: 'btn btn-ghost btn-small', type: 'button', onclick: () => reopenExercise(cls, e) }, icon('undo'), 'Otvori ponovo'));
-      } else if (!isActive) {
-        actions.append(el('button', { class: 'btn btn-ghost btn-small', type: 'button', onclick: () => setActiveExercise(cls, e) }, icon('check'), 'Postavi kao aktivnu'));
       }
       actions.append(
         el('button', { class: 'icon-btn small', type: 'button', title: 'Uredi vežbu', onclick: () => openExerciseModal(cls, e) }, icon('pencil')),
@@ -6882,7 +6960,8 @@ function viewPlan() {
         ),
         el('div', { class: 'ex-meta' },
           'Ocenjeno ' + st.ocenjeno + ' od ' + st.ukupno + ' · kompletno ' + st.kompletan +
-          (st.bezOcene ? ' · bez ocene ' + st.bezOcene : ''))
+          (st.bezOcene ? ' · bez ocene ' + st.bezOcene : '')),
+        exItems(e).length ? el('div', { class: 'ex-meta' }, 'Vežbe: ' + exItems(e).map(i => i.name).join(' · ')) : null
       ),
       actions
     ));
@@ -7214,12 +7293,14 @@ function openExerciseModal(cls, ex) {
   const orderInput = el('input', { type: 'number', id: 'ex-order', min: '1', step: '1', value: String(ex ? ex.order : nextOrder(cls)) });
   const nameInput = el('input', { type: 'text', id: 'ex-name', value: ex ? ex.name : '', placeholder: 'npr. Omov zakon', maxlength: '80' });
   const err = el('p', { class: 'field-error', hidden: true });
+  const editor = buildItemsEditor(ex ? exItems(ex) : []);
   openModal({
     title: ex ? 'Uredi vežbu' : 'Nova vežba — razred ' + cls.name,
     titleIcon: 'flask',
     body: el('div', {},
       el('div', { class: 'field' }, el('label', { for: 'ex-order' }, 'Vežba po redu (redni broj)'), orderInput),
       el('div', { class: 'field' }, el('label', { for: 'ex-name' }, 'Naziv vežbe'), nameInput),
+      editor.node,
       err),
     actions: [
       { label: 'Otkaži', kind: 'ghost' },
@@ -7235,20 +7316,20 @@ function openExerciseModal(cls, ex) {
           if (ex) {
             ex.order = order;
             ex.name = name;
+            const newItems = editor.read();
+            const keep = new Set(newItems.map(i => i.id));
+            cls.students.forEach(st => { const r = getRec(st, ex.id); if (r && r.item && !keep.has(r.item)) r.item = ''; });
+            ex.items = newItems;
             saveState();
             render();
             toast('Vežba je izmenjena.', 'success');
           } else {
-            const ne = { id: uid('e'), order, name, createdAt: todayISO(), completed: false, completedAt: null };
+            const ne = { id: uid('e'), order, name, items: editor.read(), createdAt: todayISO(), completed: false, completedAt: null };
             cls.exercises.push(ne);
-            if (!cls.activeExerciseId) {
-              cls.activeExerciseId = ne.id;
-              ui.exId = ne.id;
-            }
-            if (ui.exId === null) ui.exId = ne.id;
+            ui.exId = ne.id;
             saveState();
             render();
-            toast('Vežba „' + order + '. ' + name + '” je dodata' + (cls.activeExerciseId === ne.id ? ' i postavljena kao aktivna.' : '.'), 'success');
+            toast('Vežba „' + order + '. ' + name + '” je dodata.', 'success');
           }
           close(true);
         }
@@ -7431,7 +7512,7 @@ async function deleteStudentFlow(cls, student) {
 async function deleteExerciseFlow(cls, ex) {
   const st = exStats(cls, ex);
   const zapisa = st.kompletan + st.delimicno;
-  const isActive = cls.activeExerciseId === ex.id;
+  const isActive = false;
   const ok = await confirmModal({
     title: 'Obriši vežbu',
     titleIcon: 'trash',
