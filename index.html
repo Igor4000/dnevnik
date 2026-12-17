@@ -2023,6 +2023,10 @@ table.ev tbody tr:hover td, table.ov tbody tr:hover td { background: #F5F7FE; }
 select.item-sel { min-width: 170px; max-width: 280px; }
 th.item-col, td.item-col { min-width: 190px; }
 
+/* Napomena o grešci */
+th.note-col, td.note-col { min-width: 220px; }
+input.note-in { width: 100%; min-width: 200px; min-height: 34px; font-size: 13.5px; }
+
 </style>
 </head>
 <body>
@@ -2518,7 +2522,7 @@ function getRec(student, exId) {
 }
 function ensureRec(student, exId) {
   if (!student.records) student.records = {};
-  if (!student.records[exId]) student.records[exId] = { m: false, o: false, v: false, a: false, g: 0, item: '' };
+  if (!student.records[exId]) student.records[exId] = { m: false, o: false, v: false, a: false, g: 0, item: '', note: '' };
   return student.records[exId];
 }
 
@@ -3206,18 +3210,18 @@ function exportExerciseXlsx(cls, ex) {
     ['Razred: ' + cls.name + ' · ' + exLabel(ex) + ' · šk. ' + state.settings.schoolYear + '. god.'],
     ['Kompletno: ' + st.kompletan + ' · Delimično: ' + st.delimicno + ' · Odsutni: ' + st.odsutan + ' · Bez zapisa: ' + st.neocenjen + ' · Bez ocene: ' + st.bezOcene],
     [],
-    ['Br.', 'Ime i prezime', 'Radio vežbu', 'Odsutan', 'Merenje', 'Obrada', 'Vežbanka', 'Ocena', 'Status']
+    ['Br.', 'Ime i prezime', 'Radio vežbu', 'Odsutan', 'Merenje', 'Obrada', 'Vežbanka', 'Ocena', 'Napomena (greška)', 'Status']
   ];
   const students = displayStudents(cls);
   students.forEach((s, i) => {
     const r = getRec(s, ex.id) || {};
-    rows.push([i + 1, s.name, itemName(ex, r.item) || '—', r.a ? 'Da' : '', r.m ? 'Da' : 'Ne', r.o ? 'Da' : 'Ne', r.v ? 'Da' : 'Ne', (r.g || 0) > 0 ? r.g : '—', statusLabel(studentStatus(s, ex.id))]);
+    rows.push([i + 1, s.name, itemName(ex, r.item) || '—', r.a ? 'Da' : '', r.m ? 'Da' : 'Ne', r.o ? 'Da' : 'Ne', r.v ? 'Da' : 'Ne', (r.g || 0) > 0 ? r.g : '—', r.note || '', statusLabel(studentStatus(s, ex.id))]);
   });
   const blob = buildXlsx([{
     name: 'Evidencija',
     rows,
     headerRow: 4,
-    widths: [6, 30, 28, 10, 11, 11, 11, 9, 13]
+    widths: [6, 30, 28, 10, 11, 11, 11, 9, 34, 13]
   }]);
   downloadBlob(blob, slug(cls.name) + '_vezba-' + ex.order + '_' + slug(ex.name) + '.xlsx');
   toast('Evidencija vežbe je izvezena u .xlsx fajl.', 'success');
@@ -3400,7 +3404,8 @@ function normalizeImportedClasses(classes) {
             v: !!r.v,
             a: !!r.a,
             g: (Number.isFinite(+r.g) && +r.g >= 1 && +r.g <= 5) ? Math.round(+r.g) : 0,
-            item: (itemIds[key] && itemIds[key].has(r.item)) ? r.item : ''
+            item: (itemIds[key] && itemIds[key].has(r.item)) ? r.item : '',
+            note: String(r.note || '').slice(0, 160)
           };
         }
       }
@@ -3616,7 +3621,7 @@ function buildReportPages(classes) {
       const gl = journalGrades(cls, st);
       const avg = avgOf(gl);
       const perKind = J_KINDS.map(k => { const a = avgOf(gl.filter(g => g.kind === k.id)); return a === null ? null : k.label + ' ' + fmtAvg(a); }).filter(Boolean).join('  ·  ');
-      const labG = cls.exercises.slice().sort((a, b) => a.order - b.order).map(e => { const r = getRec(st, e.id) || {}; const nm = itemName(e, r.item); if (!(r.g > 0) && !nm) return null; return 'V' + e.order + (nm ? ' (' + nm + ')' : '') + (r.g > 0 ? ': ' + r.g : ''); }).filter(Boolean).join('  ·  ');
+      const labG = cls.exercises.slice().sort((a, b) => a.order - b.order).map(e => { const r = getRec(st, e.id) || {}; const nm = itemName(e, r.item); if (!(r.g > 0) && !nm && !r.note) return null; return 'V' + e.order + (nm ? ' (' + nm + ')' : '') + (r.g > 0 ? ': ' + r.g : '') + (r.note ? ' — greška: ' + r.note : ''); }).filter(Boolean).join('  ·  ');
       const labLines = labG ? wrap('Lab vežbe — ' + labG, CW, 22, 400) : [];
       const absList = lessons.filter(l => (l.absent || []).includes(st.id));
       const absLines = absList.length ? wrap('Izostanci: ' + absList.length + ' — ' + absList.map(l => fmtDate(l.date) + ' (' + l.period + '. čas)').join(', '), CW - 28, 21, 600) : [];
@@ -6632,6 +6637,7 @@ function buildTableWrap(cls, ex) {
   }
   headCells.push(
     el('th', { class: 'grade-col', scope: 'col' }, 'Ocena'),
+    el('th', { class: 'note-col', scope: 'col' }, 'Napomena (greška)'),
     el('th', { class: 'status-col', scope: 'col' }, 'Status'));
   const thead = el('thead', {}, el('tr', {}, headCells));
   const tbody = el('tbody');
@@ -6647,6 +6653,8 @@ function buildTableWrap(cls, ex) {
     const rec = ensureRec(st, ex.id);
     if (t.matches('input[type=checkbox][data-field]')) {
       rec[t.dataset.field] = t.checked;
+    } else if (t.matches('input.note-in')) {
+      rec.note = t.value.replace(/\s+/g, ' ').trim().slice(0, 160);
     } else if (t.matches('select.item-sel')) {
       rec.item = t.value;
     } else if (t.matches('select.ocena')) {
@@ -6721,7 +6729,7 @@ function refreshTableRows(wrap, cls, ex) {
     const msg = ui.search.trim()
       ? 'Nijedan učenik ne odgovara pretrazi „' + ui.search + '”.'
       : 'Svi učenici su kompletni za ovu vežbu.';
-    tbody.append(el('tr', {}, el('td', { colspan: '9', style: 'text-align:center;padding:28px;color:var(--text-2)' }, msg)));
+    tbody.append(el('tr', {}, el('td', { colspan: '10', style: 'text-align:center;padding:28px;color:var(--text-2)' }, msg)));
     return;
   }
 
@@ -6777,6 +6785,10 @@ function refreshTableRows(wrap, cls, ex) {
       itemCell,
       cells,
       el('td', { class: 'grade-col' }, gradeCell),
+      el('td', { class: 'note-col' }, el('input', {
+        type: 'text', class: 'note-in', maxlength: '160', placeholder: ro ? '' : 'npr. greška 3,2 %', value: r.note || '',
+        disabled: ro || !ex || undefined, 'aria-label': 'Napomena o dobijenoj grešci: ' + s.name
+      })),
       el('td', { class: 'status-col' }, el('span', { class: 'pill ' + statusPillClass(status) }, statusLabel(status)))
     ));
   }
